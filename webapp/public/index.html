@@ -64,6 +64,10 @@
       Garden
     </div>
     <span id="badge" class="badge" role="status"><span class="dot" id="dot"></span><span id="badgeText">Connecting…</span></span>
+    <label class="label nerd-toggle" for="nerd">
+      <input type="checkbox" role="switch" class="switch" id="nerd">
+      Nerd mode
+    </label>
     <button id="theme" class="btn btn-ghost btn-icon" aria-label="Toggle theme" title="Toggle theme">
       <svg class="icon i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
       <svg class="icon i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
@@ -81,10 +85,6 @@
       <h1>Dashboard</h1>
       <p class="muted nerd">Live soil moisture and pump control for the ESP32 watering system.</p>
     </div>
-    <label class="label nerd-toggle" for="nerd">
-      <input type="checkbox" role="switch" class="switch" id="nerd">
-      Nerd mode
-    </label>
   </div>
 
   <div id="alerts" aria-live="polite"></div>
