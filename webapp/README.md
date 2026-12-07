@@ -1,6 +1,6 @@
-# Garden dashboard
+# ARIEF dashboard
 
-Web dashboard for the ESP32 watering system at `https://garden.britod.my.id`.
+Web dashboard for ARIEF (Automated Responsive Irrigation & Environmental Framework), the ESP32 watering system, at `https://garden.britod.my.id`.
 
 ```
 ESP32 --TLS 8883--> Mosquitto <--localhost:1883-- server.js --SSE / HTTP--> nginx --> Cloudflare proxy --> browser
@@ -139,7 +139,7 @@ The `mqtt` record must stay **DNS only** (grey cloud); Cloudflare's proxy does n
 cd ~/garden-web/webapp
 sudo cp deploy/garden-web.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now garden-web
-systemctl status garden-web        # should say "garden dashboard on http://127.0.0.1:3000"
+systemctl status garden-web        # should say "ARIEF dashboard on http://127.0.0.1:3000"
 curl -sI http://127.0.0.1:3000/    # 302 -> /login
 
 sudo apt install -y nginx          # if not installed yet

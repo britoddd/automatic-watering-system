@@ -1,5 +1,6 @@
 /*
-  Automatic Plant Watering System - ESP32 + MQTT over TLS + offline hotspot
+  ARIEF (Automated Responsive Irrigation & Environmental Framework)
+  Automatic plant watering: ESP32 + MQTT over TLS + offline hotspot
   Watering logic is the same as the Blynk version.
 
   Hardware wiring (unchanged):
@@ -81,7 +82,7 @@ const int SENSOR_FAULT_MARGIN = 400;
 // The strip is powered only for the few milliseconds of each reading: a strip with
 // constant current through the water corrodes within weeks.
 // Mount it so its bottom end sits at the lowest level the pump may still draw from.
-const bool WATER_LEVEL_ENABLED   = false;
+const bool WATER_LEVEL_ENABLED   = true;
 const int  WATER_LEVEL_PIN       = 35;  // ADC1, input-only pin (fine for analog)
 const int  WATER_LEVEL_POWER_PIN = 25;  // 3.3 V from a GPIO keeps the signal inside the ADC range
 // Calibration (use CALIBRATION_MODE to see raw values on the Serial Monitor):
@@ -151,7 +152,7 @@ unsigned long lastSensorRead = 0;
 // ---------------- Local web page ----------------
 const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Garden</title>
+<title>ARIEF</title>
 <style>
 body{font-family:sans-serif;max-width:420px;margin:auto;padding:16px;background:#f4f6f4;color:#222}
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
@@ -162,7 +163,8 @@ button.alt{background:#555}
 button:disabled{background:#bbb}
 .warn{color:#b71c1c;font-weight:bold;margin-top:8px}
 </style></head><body>
-<h2>Garden watering</h2>
+<h2 style="margin-bottom:0">ARIEF</h2>
+<p style="margin:4px 0 16px;font-size:13px;color:#555">Automated Responsive Irrigation &amp; Environmental Framework</p>
 <div class="card">
 <div>Soil moisture</div><div class="big" id="m">--%</div>
 <div class="row"><span>Raw ADC</span><span id="raw">-</span></div>
@@ -821,7 +823,7 @@ void setup() {
   }
 
   Serial.println();
-  Serial.println("Automatic Plant Watering System (MQTT + hotspot) starting...");
+  Serial.println("ARIEF (MQTT + hotspot) starting...");
 
   if (DRY_VALUE <= WET_VALUE) {
     lockedOut = true;

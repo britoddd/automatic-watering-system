@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Garden</title>
+<title>ARIEF</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌱</text></svg>">
 <script>
   // Theme before first paint: saved choice, else the system setting.
@@ -34,6 +34,9 @@
   .bar { max-width: 1120px; margin: 0 auto; height: 56px; padding: 0 16px; display: flex; align-items: center; gap: 8px; }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; margin-right: auto; }
   .brand .icon { width: 20px; height: 20px; }
+  .brand-full { display: none; font-size: 13px; font-weight: 400; color: var(--muted-foreground); }
+  @media (min-width: 1024px) { .brand-full { display: inline; } }
+  @media (max-width: 480px) { #logout span { display: none; } .nerd-toggle { white-space: nowrap; } }
   main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
   .page-title h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
   .page-title p { margin: 4px 0 0; }
@@ -61,7 +64,7 @@
   <div class="bar">
     <div class="brand">
       <svg class="icon" viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></svg>
-      Garden
+      ARIEF <span class="brand-full">Automated Responsive Irrigation &amp; Environmental Framework</span>
     </div>
     <span id="badge" class="badge" role="status"><span class="dot" id="dot"></span><span id="badgeText">Connecting…</span></span>
     <label class="label nerd-toggle" for="nerd">
@@ -83,7 +86,7 @@
   <div class="page-head">
     <div class="page-title">
       <h1>Dashboard</h1>
-      <p class="muted nerd">Live soil moisture and pump control for the ESP32 watering system.</p>
+      <p class="muted nerd">Live soil moisture and pump control from the ARIEF controller (ESP32).</p>
     </div>
   </div>
 

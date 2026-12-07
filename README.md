@@ -1,6 +1,6 @@
-# Automatic Plant Watering System (ESP32 + MQTT)
+# ARIEF: Automated Responsive Irrigation & Environmental Framework
 
-An ESP32 reads a soil-moisture sensor and waters a plant through a relay-driven pump. It runs on its own, with or without internet. A Mosquitto broker on a VPS carries the data over MQTT/TLS to a small web dashboard at `https://garden.britod.my.id`, where you can watch the plant live, see its history and control the pump. No paid IoT platform is used.
+ARIEF is an automatic plant watering system built on ESP32 and MQTT. An ESP32 reads a soil-moisture sensor and waters a plant through a relay-driven pump. It runs on its own, with or without internet. A Mosquitto broker on a VPS carries the data over MQTT/TLS to a small web dashboard at `https://garden.britod.my.id`, where you can watch the plant live, see its history and control the pump. No paid IoT platform is used.
 
 ```mermaid
 flowchart LR

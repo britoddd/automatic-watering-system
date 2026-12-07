@@ -1,5 +1,5 @@
 [Unit]
-Description=Garden watering dashboard
+Description=ARIEF dashboard
 After=network-online.target mosquitto.service
 Wants=network-online.target
 

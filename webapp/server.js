@@ -1,4 +1,4 @@
-// Garden dashboard backend: one MQTT connection, SQLite history, SSE to browsers.
+// ARIEF dashboard backend: one MQTT connection, SQLite history, SSE to browsers.
 import { readFileSync } from 'node:fs';
 import { scryptSync, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -232,4 +232,4 @@ app.post('/api/cmd/:name', async (req, reply) => {
 });
 
 await app.listen({ host: env.HOST || '127.0.0.1', port: +(env.PORT || 3000) });
-console.log(`garden dashboard on http://${env.HOST || '127.0.0.1'}:${env.PORT || 3000}`);
+console.log(`ARIEF dashboard on http://${env.HOST || '127.0.0.1'}:${env.PORT || 3000}`);

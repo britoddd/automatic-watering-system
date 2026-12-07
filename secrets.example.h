@@ -8,7 +8,7 @@ const char WIFI_PASSWORD[] = "your-wifi-password";
 
 // ---------------- Offline hotspot (ESP32 makes its own Wi-Fi) ----------------
 // Connect your phone to this network, then open http://192.168.4.1
-const char AP_SSID[]     = "WateringSystem-ESP32";
+const char AP_SSID[]     = "ARIEF";
 const char AP_PASSWORD[] = "change-me-8-chars-min";   // WPA2: at least 8 characters
 
 // Login for the local web page (browser asks for it once)
