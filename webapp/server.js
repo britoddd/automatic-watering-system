@@ -4,13 +4,16 @@ import { scryptSync, randomBytes, timingSafeEqual, createHmac } from 'node:crypt
 import assert from 'node:assert/strict';
 
 const env = process.env;
-const STALE_MS = 30_000;
+const STALE_MS = 90_000; // 3 missed updates (one every 30 s); Last Will reports a real disconnect sooner
+const PUMP_MIN_OFF_MS = 5000; // same as the firmware, which enforces it; here only to tell the user why
 const SESSION_DAYS = 30;
 
 // ---------- Command validation (server is the trust boundary) ----------
 const COMMANDS = {
   mode:      { retain: true,  parse: v => (v === 'auto' || v === 'manual') ? v : null },
   threshold: { retain: true,  parse: v => /^\d{1,2}$/.test(String(v)) && +v >= 5 && +v <= 60 ? String(+v) : null },
+  duration:  { retain: true,  parse: v => /^\d{1,2}$/.test(String(v)) && +v >= 1 && +v <= 10 ? String(+v) : null }, // manual run, seconds
+  refresh:   { retain: false, parse: v => v === 'now' ? v : null },
   pump:      { retain: false, parse: v => (v === 'on' || v === 'off') ? v : null }, // NEVER retain pump
 };
 
@@ -50,7 +53,17 @@ if (process.argv[2] === '--selftest') {
   assert.equal(p('threshold', '12.5'), null);
   assert.equal(p('threshold', '1e1'), null);
   assert.equal(p('threshold', -10), null);
+  assert.equal(p('duration', 1), '1');
+  assert.equal(p('duration', '10'), '10');
+  assert.equal(p('duration', 0), null);
+  assert.equal(p('duration', 11), null);
+  assert.equal(p('duration', '2.5'), null);
+  assert.equal(p('refresh', 'now'), 'now');
+  assert.equal(p('refresh', 'on'), null);
+  assert.equal(p('refresh', undefined), null);
   assert.equal(COMMANDS.pump.retain, false);
+  assert.equal(COMMANDS.refresh.retain, false);
+  assert.equal(COMMANDS.duration.retain, true);
 
   const h = hashPassword('correct horse');
   assert.equal(checkPassword('correct horse', h), true);
@@ -113,7 +126,7 @@ pruneOld();
 setInterval(pruneOld, 3_600_000).unref();
 
 // ---------- MQTT ----------
-let state = null, stateAt = 0, status = 'offline', stateMsgs = 0, reconnects = 0;
+let state = null, stateAt = 0, pumpStoppedAt = 0, status = 'offline', stateMsgs = 0, reconnects = 0;
 const clients = new Set();
 const snapshot = () => JSON.stringify({ state, status, at: stateAt, now: Date.now(), broker: broker.connected });
 const broadcast = () => { const msg = `data: ${snapshot()}\n\n`; for (const c of clients) c.write(msg); };
@@ -135,6 +148,7 @@ broker.on('message', (topic, buf) => {
     let s;
     try { s = JSON.parse(text); } catch { return console.warn('bad garden/state payload'); }
     if (typeof s?.moisture !== 'number') return;
+    if (state?.pump && !s.pump) pumpStoppedAt = Date.now();
     state = s; stateAt = Date.now(); stateMsgs++;
     upsert.run(Math.floor(stateAt / 60_000) * 60, s.moisture, s.raw | 0, s.pump ? 1 : 0,
       typeof s.water === 'number' ? s.water : null);
@@ -223,9 +237,9 @@ app.post('/api/cmd/:name', async (req, reply) => {
   if (!online()) return reply.code(409).send({ error: 'device offline' });
   if (req.params.name === 'pump' && value === 'on') {
     if (state.auto) return reply.code(409).send({ error: 'switch to manual mode first' });
-    if (state.fault) return reply.code(409).send({ error: 'sensor fault, pump blocked' });
     if (state.locked) return reply.code(409).send({ error: 'safety lockout, reset the ESP32' });
     if (state.tankLow) return reply.code(409).send({ error: 'water tank low, refill it first' });
+    if (Date.now() - pumpStoppedAt < PUMP_MIN_OFF_MS) return reply.code(409).send({ error: 'pump just stopped, wait 5 seconds' });
   }
   await broker.publishAsync(`garden/cmd/${req.params.name}`, value, { qos: 1, retain: cmd.retain });
   return { ok: true };

@@ -30,7 +30,9 @@ ESP32 --TLS 8883--> Mosquitto <--localhost:1883-- server.js --SSE / HTTP--> ngin
 | GET | `/api/history?range=24h\|7d` | | `[{t, moisture, pump}]`; 1-min buckets for 24 h, 10-min for 7 d |
 | POST | `/api/cmd/mode` | `{"value":"auto"\|"manual"}` | published **retained** |
 | POST | `/api/cmd/threshold` | `{"value":5..60}` | published **retained** |
-| POST | `/api/cmd/pump` | `{"value":"on"\|"off"}` | **never retained**. `on` refused unless online, manual, no fault, no lockout |
+| POST | `/api/cmd/duration` | `{"value":1..10}` | manual run length in seconds, published **retained**; the firmware enforces the 10 s maximum |
+| POST | `/api/cmd/refresh` | `{"value":"now"}` | asks the ESP32 for a new reading right away; **never retained** |
+| POST | `/api/cmd/pump` | `{"value":"on"\|"off"}` | **never retained**. `on` refused unless online, manual, no lockout, tank not low, and 5 s after the last stop. A sensor fault does not block it |
 
 Everything except `/login` and `/logout` needs a valid session: `GET /` redirects to `/login`, everything else gets `401`. Bad values get `400`. Commands while the device is offline get `409`. Only `application/json` bodies are accepted (blocks cross-site form posts).
 
@@ -163,7 +165,7 @@ Run the fakes on the VPS **with the ESP32 unplugged**, or the real device will o
 ```bash
 ESP="-h localhost -u esp32 -P YOUR_ESP32_PASSWORD"
 state() {  # state <moisture> <pump> <auto> <fault> <locked> <bursts>
-  mosquitto_pub $ESP -r -t garden/state -m "{\"moisture\":$1,\"raw\":1800,\"pump\":$2,\"auto\":$3,\"fault\":$4,\"bursts\":$6,\"threshold\":15,\"locked\":$5,\"uptime\":$SECONDS}"
+  mosquitto_pub $ESP -r -t garden/state -m "{\"moisture\":$1,\"raw\":1800,\"pump\":$2,\"auto\":$3,\"fault\":$4,\"bursts\":$6,\"threshold\":15,\"runSecs\":10,\"locked\":$5,\"uptime\":$SECONDS}"
 }
 mosquitto_pub $ESP -r -t garden/status -m online
 
@@ -173,14 +175,16 @@ mosquitto_sub -h localhost -u webapp -P YOUR_WEBAPP_PASSWORD -t 'garden/cmd/#' -
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | `while true; do state 42 0 1 0 0 0; sleep 5; done` | Badge **Online**, 42 %, mode Auto, "Last update" counts 0-5 s. "Water now" disabled ("Switch to Manual mode"). |
+| 1 | `while true; do state 42 0 1 0 0 0; sleep 30; done` | Badge **Online**, 42 %, mode Auto, "Last update" counts 0-30 s. "Water now" disabled ("Switch to Manual mode"). |
 | 2 | Click **Manual** | sub shows `garden/cmd/mode manual retain=1`. (Mode only changes on screen once the device echoes it; with fakes, send `state 42 0 0 0 0 0`.) |
 | 3 | Loop with `state 42 0 0 0 0 0`, click **Water now** | sub shows `garden/cmd/pump on retain=0`. |
 | 4 | `state 42 1 0 0 0 0` | Pump **ON**, button turns into **Stop pump**; click it: `garden/cmd/pump off retain=0`. |
 | 5 | Drag threshold to 30 and release | `garden/cmd/threshold 30 retain=1`. |
-| 6 | `state 42 0 0 1 0 0` | Red **Sensor fault** banner, Water now disabled. |
+| 5b | Drag **Manual run time** to 4 and release | `garden/cmd/duration 4 retain=1`. The slider goes back to 10 after a few seconds once it loses focus, because the fake state still says 10. Without `runSecs` in the state the slider is hidden. |
+| 5c | Click the **Update now** icon on "Last update", then send one `state 42 0 0 0 0 0` within 5 s | `garden/cmd/refresh now retain=0`; the icon spins until the state arrives. With no answer in 5 s: "No answer from the ESP32" under Water now. |
+| 6 | `state 42 0 0 1 0 0` | Red **Sensor fault** banner (automatic watering paused), moisture `--`. Water now stays **enabled** in manual mode. |
 | 7 | `state 10 0 1 0 1 5` | Red **Safety lockout** banner, Water now disabled. |
-| 8 | Stop the loop, wait 30 s | Badge **Offline**, yellow banner, all controls disabled. |
+| 8 | Stop the loop, wait 90 s | Badge **Offline**, yellow banner, all controls disabled. |
 | 9 | `mosquitto_pub $ESP -r -t garden/status -m offline` | Offline immediately, even if state is fresh. |
 | 10 | `sudo systemctl restart mosquitto` | Banner shows briefly; app reconnects by itself. |
 | 11 | Run the loop for a few minutes, reload | History chart shows the points. Toggle 24 h / 7 d. |
@@ -195,7 +199,7 @@ Water tank level (optional sensor). Fake state that includes the water fields:
 
 ```bash
 tank() {  # tank <water %> <tankLow 0/1>   (manual mode, soil 42 %)
-  mosquitto_pub $ESP -r -t garden/state -m "{\"moisture\":42,\"raw\":1800,\"pump\":0,\"auto\":0,\"fault\":0,\"bursts\":0,\"threshold\":15,\"locked\":0,\"uptime\":$SECONDS,\"water\":$1,\"waterRaw\":$(( $1 * 18 )),\"tankLow\":$2}"
+  mosquitto_pub $ESP -r -t garden/state -m "{\"moisture\":42,\"raw\":1800,\"pump\":0,\"auto\":0,\"fault\":0,\"bursts\":0,\"threshold\":15,\"runSecs\":10,\"locked\":0,\"uptime\":$SECONDS,\"water\":$1,\"waterRaw\":$(( $1 * 18 )),\"tankLow\":$2}"
 }
 ```
 
@@ -210,6 +214,7 @@ Input validation against the live server (local dev with `AUTH_DISABLED=1`):
 
 ```bash
 curl -s -H 'content-type: application/json' -d '{"value":99}'   localhost:3000/api/cmd/threshold   # 400
+curl -s -H 'content-type: application/json' -d '{"value":11}'   localhost:3000/api/cmd/duration    # 400
 curl -s -H 'content-type: application/json' -d '{"value":"ON"}' localhost:3000/api/cmd/pump        # 400
 curl -s -H 'content-type: text/plain'       -d '{"value":"on"}' localhost:3000/api/cmd/pump        # 415
 ```
