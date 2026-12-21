@@ -55,6 +55,7 @@
   @media (min-width: 1024px) { .lower { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
   .field { display: grid; gap: 12px; }
   .field-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  @media (max-width: 640px) { .history-head { grid-template-columns: 1fr; gap: 12px; } .history-head .tab { flex: auto; padding: 0 4px; white-space: nowrap; } }
   .chart-box { position: relative; height: 280px; }
   .footer-line { display: flex; align-items: center; gap: 8px; font-weight: 500; }
   .thr-wrap { position: relative; width: 100%; }
@@ -208,12 +209,14 @@
     </div>
 
     <div class="card">
-      <div class="card-header">
+      <div class="card-header history-head">
         <div>
           <h2 class="card-title">History</h2>
           <p class="card-description nerd" style="margin-top:6px">Soil moisture and pump runs</p>
         </div>
         <div class="tabs-list" role="tablist" aria-label="Range">
+          <button class="tab" role="tab" data-range="1m" aria-selected="false">1 min</button>
+          <button class="tab" role="tab" data-range="1h" aria-selected="false">1 hour</button>
           <button class="tab" role="tab" data-range="24h" aria-selected="true">24 hours</button>
           <button class="tab" role="tab" data-range="7d" aria-selected="false">7 days</button>
         </div>
@@ -271,7 +274,10 @@ function connect() {
     snap = JSON.parse(e.data);
     clockOffset = Date.now() - snap.now; // tolerate phone/server clock skew
     sseMsgs++;
-    if (snap.at && snap.at !== stateTimes[stateTimes.length - 1]) stateTimes = [...stateTimes, snap.at].slice(-20);
+    if (snap.at && snap.at !== stateTimes[stateTimes.length - 1]) {
+      stateTimes = [...stateTimes, snap.at].slice(-20);
+      if (range === '1m') loadHistory();
+    }
     render();
   };
   es.onerror = async () => {
@@ -472,6 +478,14 @@ $('dur').onchange = async e => {
 };
 
 // ---------- History chart ----------
+// span: chart width; gap: break the line after this long without data; step: tick spacing (all ms)
+const HM = { hour: '2-digit', minute: '2-digit' };
+const RANGES = {
+  '1m':  { span: 60e3,    gap: 90e3,   step: 10e3,  fmt: { ...HM, second: '2-digit', hourCycle: 'h23' } },
+  '1h':  { span: 3600e3,  gap: 180e3,  step: 600e3, fmt: HM },
+  '24h': { span: 86400e3, gap: 180e3,  step: 14400e3, fmt: HM },
+  '7d':  { span: 604800e3, gap: 1800e3, step: 86400e3, fmt: { weekday: 'short', day: 'numeric' } },
+};
 let range = '24h', chart = null, legendColors = [], historyHasWater = false;
 const token = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // Resolve a CSS color (oklch included) to rgba() via a 1x1 canvas, so Chart.js can use it.
@@ -511,12 +525,14 @@ function styleChart() {
 if (window.Chart) {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.font.size = 12;
+  // Readings are far apart in the 1-minute view: mark each one. Functions, because Chart.js caches plain values.
+  const dots = { pointRadius: () => range === '1m' ? 3 : 0, pointBackgroundColor: c => c.dataset.borderColor, pointBorderWidth: 0 };
   chart = new Chart($('chart'), {
     data: { datasets: [
-      { type: 'line', label: 'Moisture %', data: [], fill: 'origin', pointRadius: 0, pointHoverRadius: 3,
+      { type: 'line', label: 'Moisture %', data: [], fill: 'origin', ...dots, pointHoverRadius: 3,
         borderWidth: 2, tension: .35, spanGaps: false },
       { type: 'line', label: 'Pump ran', data: [], stepped: true, fill: 'origin', pointRadius: 0, borderWidth: 0 },
-      { type: 'line', label: 'Water tank %', data: [], fill: false, pointRadius: 0, pointHoverRadius: 3,
+      { type: 'line', label: 'Water tank %', data: [], fill: false, ...dots, pointHoverRadius: 3,
         borderWidth: 2, borderDash: [5, 4], tension: .35, spanGaps: false },
     ] },
     options: {
@@ -524,8 +540,13 @@ if (window.Chart) {
       interaction: { mode: 'index', intersect: false },
       scales: {
         x: { type: 'linear', grid: { display: false }, border: { display: false },
-          ticks: { maxTicksLimit: innerWidth < 640 ? 4 : 6, maxRotation: 0, autoSkipPadding: 16, padding: 8,
-            callback: v => new Date(v).toLocaleString([], range === '24h' ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', day: 'numeric' }) } },
+          afterBuildTicks: a => { // round local times (06:10, 06:20...) instead of counting from the odd start time
+            const { step } = RANGES[range], tz = new Date().getTimezoneOffset() * 60e3;
+            a.ticks = [];
+            for (let v = Math.ceil((a.min - tz) / step) * step + tz; v <= a.max; v += step) a.ticks.push({ value: v });
+          },
+          ticks: { maxTicksLimit: innerWidth < 640 ? 4 : 8, maxRotation: 0, autoSkipPadding: 16, padding: 8,
+            callback: v => new Date(v).toLocaleString([], RANGES[range].fmt) } },
         y: { min: 0, max: 100, border: { display: false, dash: [3, 3] }, grid: { drawTicks: false },
           ticks: { stepSize: 25, padding: 8, callback: v => v + '%' } },
       },
@@ -549,10 +570,11 @@ if (window.Chart) {
 async function loadHistory() {
   if (!chart) return;
   try {
-    const res = await fetch('/api/history?range=' + range);
+    const asked = range, { span, gap } = RANGES[asked];
+    const res = await fetch('/api/history?range=' + asked);
     if (res.status === 401) return toLogin();
     const rows = await res.json();
-    const gap = (range === '24h' ? 60 : 600) * 3 * 1000; // break the line where the device was offline
+    if (asked !== range) return; // another tab was picked meanwhile
     const m = [];
     rows.forEach((r, i) => {
       if (i && r.t * 1000 - rows[i - 1].t * 1000 > gap) m.push({ x: r.t * 1000 - 1, y: null });
@@ -562,8 +584,11 @@ async function loadHistory() {
     chart.data.datasets[1].data = rows.map(r => ({ x: r.t * 1000, y: r.pump ? 100 : 0 }));
     historyHasWater = rows.some(r => r.water != null);
     chart.data.datasets[2].data = historyHasWater ? rows.map(r => ({ x: r.t * 1000, y: r.water })) : [];
-    chart.options.scales.x.min = Date.now() - (range === '24h' ? 86400e3 : 604800e3);
-    chart.options.scales.x.max = Date.now();
+    const x = chart.options.scales.x;
+    x.max = Date.now() - clockOffset; // server time, like the rows
+    x.min = x.max - span;
+    // The device reports pump changes at once, so its last pump state still holds: draw it up to now.
+    if (asked === '1m' && rows.length && isOnline()) chart.data.datasets[1].data.push({ x: x.max, y: rows.at(-1).pump ? 100 : 0 });
     chart.update('none');
   } catch { /* keep the last chart */ }
 }
@@ -574,6 +599,7 @@ for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
 };
 loadHistory();
 setInterval(loadHistory, 60000);
+setInterval(() => { if (range === '1m') loadHistory(); }, 5000); // keep the 1-minute view moving
 render();
 </script>
 </body>

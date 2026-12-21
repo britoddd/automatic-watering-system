@@ -26,7 +26,7 @@ flowchart LR
   - Live state over Server-Sent Events.
   - Mode switch, threshold slider, manual run duration slider (1 to 10 s) and "Water now" button.
   - Force-update button that makes the ESP32 read its sensors immediately.
-  - 24 h / 7 d history chart.
+  - History chart: 1 min, 1 h, 24 h or 7 d.
   - Login page.
   - shadcn-style design with light and dark themes.
 - **Continuous deployment**: every push to `main` updates the VPS through GitHub Actions.

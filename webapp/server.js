@@ -116,10 +116,11 @@ const upsert = db.prepare(`INSERT INTO history (ts, moisture, raw, pump, water) 
   ON CONFLICT(ts) DO UPDATE SET moisture = excluded.moisture, raw = excluded.raw,
     pump = max(pump, excluded.pump), water = excluded.water`);
 const prune = db.prepare('DELETE FROM history WHERE ts < ?');
-const historyQuery = db.prepare(`SELECT (ts / @bucket) * @bucket AS t, round(avg(moisture)) AS moisture,
+// CAST: JS numbers bind as REAL, and a REAL division would not round down to the bucket.
+const historyQuery = db.prepare(`SELECT ts / CAST(@bucket AS INTEGER) * CAST(@bucket AS INTEGER) AS t, round(avg(moisture)) AS moisture,
   max(pump) AS pump, round(avg(water)) AS water
   FROM history WHERE ts >= @since GROUP BY t ORDER BY t`);
-const RANGES = { '24h': { secs: 86_400, bucket: 60 }, '7d': { secs: 604_800, bucket: 600 } };
+const RANGES = { '1h': { secs: 3600, bucket: 60 }, '24h': { secs: 86_400, bucket: 60 }, '7d': { secs: 604_800, bucket: 600 } };
 
 const pruneOld = () => prune.run(Math.floor(Date.now() / 1000) - 30 * 86_400);
 pruneOld();
@@ -128,6 +129,7 @@ setInterval(pruneOld, 3_600_000).unref();
 // ---------- MQTT ----------
 let state = null, stateAt = 0, pumpStoppedAt = 0, status = 'offline', stateMsgs = 0, reconnects = 0;
 const clients = new Set();
+let recent = []; // every reading of the last 2 minutes, for the 1-minute chart (the database keeps one row per minute)
 const snapshot = () => JSON.stringify({ state, status, at: stateAt, now: Date.now(), broker: broker.connected });
 const broadcast = () => { const msg = `data: ${snapshot()}\n\n`; for (const c of clients) c.write(msg); };
 const online = () => status === 'online' && Date.now() - stateAt < STALE_MS;
@@ -150,6 +152,7 @@ broker.on('message', (topic, buf) => {
     if (typeof s?.moisture !== 'number') return;
     if (state?.pump && !s.pump) pumpStoppedAt = Date.now();
     state = s; stateAt = Date.now(); stateMsgs++;
+    recent = [...recent.filter(r => r.t > stateAt / 1000 - 120), { t: stateAt / 1000, moisture: s.moisture, pump: s.pump ? 1 : 0, water: s.water ?? null }];
     upsert.run(Math.floor(stateAt / 60_000) * 60, s.moisture, s.raw | 0, s.pump ? 1 : 0,
       typeof s.water === 'number' ? s.water : null);
   }
@@ -224,6 +227,7 @@ app.get('/api/nerd', () => {
 });
 
 app.get('/api/history', (req, reply) => {
+  if (req.query.range === '1m') return recent;
   const r = RANGES[req.query.range] || RANGES['24h'];
   return historyQuery.all({ bucket: r.bucket, since: Math.floor(Date.now() / 1000) - r.secs });
 });

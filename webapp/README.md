@@ -27,7 +27,7 @@ ESP32 --TLS 8883--> Mosquitto <--localhost:1883-- server.js --SSE / HTTP--> ngin
 | POST | `/login` | `{"username","password"}` | sets the session cookie; `401` wrong, `429` too many attempts |
 | POST | `/logout` | | clears the cookie |
 | GET | `/events` | | SSE stream: `{state, status, at, now, broker}` |
-| GET | `/api/history?range=24h\|7d` | | `[{t, moisture, pump}]`; 1-min buckets for 24 h, 10-min for 7 d |
+| GET | `/api/history?range=1m\|1h\|24h\|7d` | | `[{t, moisture, pump, water}]`; every reading of the last 2 min for `1m` (kept in memory, empty after a restart), 1-min buckets for 1 h and 24 h, 10-min for 7 d |
 | POST | `/api/cmd/mode` | `{"value":"auto"\|"manual"}` | published **retained** |
 | POST | `/api/cmd/threshold` | `{"value":5..60}` | published **retained** |
 | POST | `/api/cmd/duration` | `{"value":1..10}` | manual run length in seconds, published **retained**; the firmware enforces the 10 s maximum |
@@ -187,7 +187,7 @@ mosquitto_sub -h localhost -u webapp -P YOUR_WEBAPP_PASSWORD -t 'garden/cmd/#' -
 | 8 | Stop the loop, wait 90 s | Badge **Offline**, yellow banner, all controls disabled. |
 | 9 | `mosquitto_pub $ESP -r -t garden/status -m offline` | Offline immediately, even if state is fresh. |
 | 10 | `sudo systemctl restart mosquitto` | Banner shows briefly; app reconnects by itself. |
-| 11 | Run the loop for a few minutes, reload | History chart shows the points. Toggle 24 h / 7 d. |
+| 11 | Run the loop for a few minutes, reload | History chart shows the points. Toggle 1 min / 1 hour / 24 hours / 7 days. |
 | 12 | Phone browser | Cards stack in one column, buttons easy to tap. |
 | 13 | Private window to `https://garden.britod.my.id` | Redirects to the login page. Wrong password: "Wrong username or password". Right password: dashboard. |
 | 14 | `curl -s https://garden.britod.my.id/api/history` | `401 login required` (API is closed without a session). |
