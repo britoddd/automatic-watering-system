@@ -16,14 +16,16 @@ flowchart LR
 
 - **Automatic watering**: 3 s bursts when moisture drops below the threshold, 5 min soak time between bursts.
 - **Safety**:
-  - A manual run stops by itself after 10 s.
+  - A manual run stops by itself after the set duration (1 to 10 s, default 10 s). The firmware never allows more than 10 s.
+  - After every stop the pump rests for at least 5 s, so it can't be switched on and off rapidly.
   - After 5 bursts in a row with the soil still dry, the ESP32 locks out the pump until it is physically reset.
-  - An invalid sensor reading blocks the pump.
+  - An invalid soil sensor reading blocks automatic watering only. Manual watering still works.
 - **Offline control**: the ESP32 always runs its own Wi-Fi hotspot with a local control page. It works with no router and no internet.
 - **Wi-Fi setup without reflashing**: change the router (or phone hotspot) the ESP32 uses from the hotspot page. The network is saved in flash.
 - **Web dashboard**:
   - Live state over Server-Sent Events.
-  - Mode switch, threshold slider and "Water now" button.
+  - Mode switch, threshold slider, manual run duration slider (1 to 10 s) and "Water now" button.
+  - Force-update button that makes the ESP32 read its sensors immediately.
   - 24 h / 7 d history chart.
   - Login page.
   - shadcn-style design with light and dark themes.
@@ -48,12 +50,12 @@ flowchart LR
 | Soil moisture sensor AOUT | GPIO 34 (ADC1, works while Wi-Fi is on) |
 | Relay module IN | GPIO 26 (active-LOW by default: `RELAY_ACTIVE_LOW`) |
 | Relay module VCC / GND | Supply suitable for the relay module |
-| Pump | **Its own power supply**, switched through the relay contacts |
+| Submersible DC pump | ESP32 VIN (5 V), switched through the relay contacts, with a 470 µF 16 V capacitor |
 | Water level strip "+" / "−" / "S" (optional) | GPIO 25 (powers it only while reading) / GND / GPIO 35 (ADC1). See [Water tank level](#water-tank-level-optional) |
 
 Notes:
-- **Flyback diode:** put one (1N4007 or 1N5819) across the pump terminals, stripe to +.
-- **Separate pump power:** don't power the pump from the ESP32 or USB. Motor surges on a shared 5 V line can make a PC cut power to its USB port.
+- **Flyback diode:** put one (this build uses a 1N4001) across the pump terminals, stripe to +.
+- **Shared 5 V:** the pump runs from the ESP32's 5 V pin, and the capacitor helps it start. Motor surges on this shared line can make a PC cut power to its USB port, so the firmware limits how often the pump switches (`PUMP_MIN_OFF_MS`). For a bigger pump, use a separate supply.
 - **Calibration:** set `DRY_VALUE` and `WET_VALUE` in the sketch for your sensor. Set `CALIBRATION_MODE = true` to read raw values without the pump running automatically.
 - **First test:** run it with the pump disconnected, to confirm the relay polarity.
 
@@ -61,11 +63,13 @@ Notes:
 
 | Topic | Direction | Payload | Retained |
 |---|---|---|---|
-| `garden/state` | ESP32 → | `{"moisture":0-100,"raw":int,"pump":0/1,"auto":0/1,"fault":0/1,"bursts":int,"threshold":5-60,"locked":0/1,"uptime":s}`, every 5 s and on change | yes |
+| `garden/state` | ESP32 → | `{"moisture":0-100,"raw":int,"pump":0/1,"auto":0/1,"fault":0/1,"bursts":int,"threshold":5-60,"runSecs":1-10,"locked":0/1,"uptime":s}`, every 30 s (5 s while the pump runs) and on change | yes |
 | `garden/status` | ESP32 → | `online` / `offline` (`offline` is the Last Will) | yes |
 | `garden/cmd/mode` | → ESP32 | `auto` / `manual` | yes |
 | `garden/cmd/threshold` | → ESP32 | `5` to `60` | yes |
+| `garden/cmd/duration` | → ESP32 | `1` to `10` (manual run length in seconds) | yes |
 | `garden/cmd/pump` | → ESP32 | `on` / `off` (manual mode only) | **never** (a retained `on` would start the pump on every reconnect) |
+| `garden/cmd/refresh` | → ESP32 | any (the web app sends `now`): read the sensors now and publish `garden/state` | **never** |
 
 When mode or threshold is changed on the hotspot page, the ESP32 itself publishes the new value (retained) to the `cmd` topic, so the broker never undoes a local change.
 
@@ -150,7 +154,7 @@ The workflow SSHes into the VPS as `deploy` and runs `~/deploy-garden.sh`: pull 
 
 ## Using it
 
-- **Online:** open `https://garden.britod.my.id` and log in. The badge shows **Online** while the ESP32 reports every 5 s. Use the sun/moon button for light or dark mode.
+- **Online:** open `https://garden.britod.my.id` and log in. The badge shows **Online** while the ESP32 keeps reporting (every 30 s, or every 5 s while the pump runs). Use the sun/moon button for light or dark mode.
 - **Offline:** connect a phone to the ESP32's hotspot (`AP_SSID`), open `http://192.168.4.1` and log in with `LOCAL_USER` / `LOCAL_PASS`.
 - **New Wi-Fi:** on the hotspot page, enter the network under **Router Wi-Fi** and tap **Save and connect**. The phone may drop off the hotspot for a few seconds while the ESP32 joins the new network.
 
@@ -165,7 +169,7 @@ The workflow SSHes into the VPS as `deploy` and runs `~/deploy-garden.sh`: pull 
 | `garden-web` crashes with a segmentation fault | Node 18 (Ubuntu's apt version) with a native module built for newer Node | Install Node 22 from NodeSource, then `rm -rf node_modules && npm ci` |
 | Action: `Host key verification failed` | `VPS_KNOWN_HOSTS` missing, or made for a different host string than `VPS_HOST` | Re-run `ssh-keyscan` with exactly the `VPS_HOST` value |
 | Action: `error in libcrypto` / `Permission denied (publickey)` | Bad `VPS_SSH_KEY`, or its `.pub` isn't in `authorized_keys` | Re-paste the whole private key (`cat key \| clip`); add the `.pub` for `deploy` |
-| PC shuts down while the pump switches | Pump surges on the USB 5 V / ground | Separate pump supply, flyback diode, powered USB hub |
+| PC shuts down while the pump switches | Pump surges on the USB 5 V / ground | Check the capacitor and flyback diode, raise `PUMP_MIN_OFF_MS`, or use a separate pump supply |
 
 ## Security notes
 

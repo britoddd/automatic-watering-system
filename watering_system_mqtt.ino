@@ -9,7 +9,8 @@
     Soil moisture sensor AOUT -> GPIO 34
     Relay module IN           -> GPIO 26
     Relay module VCC/GND      -> suitable supply/GND for the relay module
-    Pump                      -> external suitable power supply through relay contacts
+    Pump                      -> ESP32 VIN/5V through the relay contacts, with a 470 uF 16 V
+                                 capacitor and a 1N4001 flyback diode
 
   Library: PubSubClient by Nick O'Leary (Arduino Library Manager).
   WebServer is part of the ESP32 Arduino core.
@@ -30,14 +31,18 @@
 
   ---------------- MQTT topics ----------------
     ESP32 publishes:
-      garden/state   JSON, retained, every 5 s and on each change:
+      garden/state   JSON, retained, every 30 s (5 s while the pump runs)
+                     and on each change:
                      {"moisture":0-100,"raw":ADC,"pump":0/1,"auto":0/1,"fault":0/1,
-                      "bursts":n,"threshold":5-60,"locked":0/1,"uptime":seconds}
+                      "bursts":n,"threshold":5-60,"runSecs":1-10,"locked":0/1,
+                      "uptime":seconds}
       garden/status  "online" / "offline" (retained; "offline" = Last Will)
 
     ESP32 listens:
       garden/cmd/mode       "auto" | "manual"  -> publish with RETAIN
       garden/cmd/threshold  "5" .. "60"        -> publish with RETAIN
+      garden/cmd/duration   "1" .. "10"        -> publish with RETAIN (manual run, seconds)
+      garden/cmd/refresh    any payload        -> NEVER publish with retain (read sensors now)
       garden/cmd/pump       "on" | "off"       -> NEVER publish with retain
 
     When mode or threshold is changed on the local page, the ESP32 also
@@ -70,9 +75,12 @@ const bool RELAY_ACTIVE_LOW = true;
 // DRY_VALUE = reading in dry air/dry soil; WET_VALUE = reading in wet soil.
 // This code assumes the sensor gives a HIGHER raw value when dry.
 const bool CALIBRATION_MODE = false;
-const int DRY_VALUE = 2440;
-const int WET_VALUE = 240;
+const int DRY_VALUE = 3300;  // TLC555 capacitive sensor, idle in air
+const int WET_VALUE = 1100;  // same sensor, submerged in water
 const int SENSOR_FAULT_MARGIN = 400;
+// Below this = AOUT stuck at GND (no sensor power, short, wrong pin), not wet soil.
+// Needed because WET_VALUE - SENSOR_FAULT_MARGIN can be negative. Keep it below WET_VALUE.
+const int SENSOR_MIN_RAW = 50;
 
 // ---------------- Water tank level (analog level strip, optional) ----------------
 // Set WATER_LEVEL_ENABLED to true once the strip is wired. While false, none of this
@@ -95,9 +103,16 @@ const int  WATER_OK_PERCENT  = 25;
 
 // ---------------- Watering behaviour ----------------
 const unsigned long PUMP_ON_MS         = 3000UL;              // automatic watering burst
-const unsigned long MANUAL_MAX_RUN_MS  = 10000UL;             // manual safety cutoff
+const unsigned long MANUAL_MAX_RUN_MS  = 10000UL;             // manual safety cutoff (hard ceiling)
+// Minimum rest after every stop, and after boot. The pump shares the USB 5 V line:
+// rapid on/off switching once shut down the connected PC.
+const unsigned long PUMP_MIN_OFF_MS    = 5000UL;
 const unsigned long SOAK_TIME_MS       = 5UL * 60UL * 1000UL; // allow water to soak in
-const unsigned long SENSOR_INTERVAL_MS = 5000UL;
+// Soil changes slowly, and each reading powers the tank strip (corrosion): read rarely
+// when idle, often while the pump runs so a low tank (or a sensor fault in an
+// automatic burst) stops it quickly.
+const unsigned long SENSOR_IDLE_MS     = 30000UL;
+const unsigned long SENSOR_ACTIVE_MS   = 5000UL;              // pump running or CALIBRATION_MODE
 const unsigned long WIFI_RETRY_MS      = 10000UL;
 const unsigned long MQTT_RETRY_MS      = 10000UL;
 const int MAX_WATERINGS_IN_A_ROW = 5;
@@ -105,12 +120,17 @@ const int MAX_WATERINGS_IN_A_ROW = 5;
 // Can be changed with garden/cmd/threshold or the local page.
 int dryThresholdPercent = 15;
 
+// Length of a manual run, 1..10 s. Can be changed with garden/cmd/duration.
+int manualRunSecs = 10;
+
 // ---------------- MQTT topics ----------------
 const char TOPIC_STATE[]         = "garden/state";
 const char TOPIC_STATUS[]        = "garden/status";
 const char TOPIC_CMD_MODE[]      = "garden/cmd/mode";
 const char TOPIC_CMD_PUMP[]      = "garden/cmd/pump";
 const char TOPIC_CMD_THRESHOLD[] = "garden/cmd/threshold";
+const char TOPIC_CMD_DURATION[]  = "garden/cmd/duration";
+const char TOPIC_CMD_REFRESH[]   = "garden/cmd/refresh";
 
 // ---------------- Network clients ----------------
 WiFiClientSecure net;
@@ -144,6 +164,7 @@ int waterPercent = 0;
 bool tankLow = false;
 
 unsigned long pumpStartedAt = 0;
+unsigned long pumpStoppedAt = 0;  // 0 = boot counts as a stop
 unsigned long lastWateringTime = 0;
 unsigned long lastWiFiAttempt = 0;
 unsigned long lastMqttAttempt = 0;
@@ -179,7 +200,7 @@ button:disabled{background:#bbb}
 <div class="card">
 <button id="ba" onclick="cmd('mode','auto')">Automatic mode</button>
 <button id="bm" class="alt" onclick="cmd('mode','manual')">Manual mode</button>
-<button id="bp" onclick="cmd('pump','on')">Water now (max 10 s)</button>
+<button id="bp" onclick="cmd('pump','on')">Water now</button>
 <button class="alt" onclick="cmd('pump','off')">Stop pump</button>
 </div>
 <div class="card">
@@ -207,11 +228,12 @@ function show(s){
  $('mq').textContent=s.mqtt?'Connected':'Offline';
  if(document.activeElement!==$('ts')){$('ts').value=s.threshold;$('tv').textContent=s.threshold;}
  if('water' in s){$('tr').style.display='';$('tank').textContent=s.water+'%'+(s.tankLow?' (LOW)':'');}
- $('bp').disabled=s.auto||s.fault||s.locked||s.pump||s.tankLow;
+ $('bp').textContent='Water now (max '+s.runSecs+' s)';
+ $('bp').disabled=s.auto||s.locked||s.pump||s.tankLow;
  let w=[];
  if(s.tankLow)w.push('WATER TANK LOW: refill it. The pump is blocked until then.');
  if(s.locked)w.push('SAFETY LOCKOUT: soil still dry after several bursts. Check water, tubing and sensor, then reset the ESP32.');
- if(s.fault)w.push('SENSOR FAULT: check sensor wiring or calibration.');
+ if(s.fault)w.push('SENSOR FAULT: automatic watering is paused; manual watering still works. Check sensor wiring or calibration.');
  if(Date.now()<msgUntil)w.push(msg);
  $('w').textContent=w.join(' ');
 }
@@ -275,7 +297,8 @@ int rawToPercent(int raw) {
 }
 
 bool sensorLooksValid(int raw) {
-  return raw >= (WET_VALUE - SENSOR_FAULT_MARGIN) &&
+  return raw >= SENSOR_MIN_RAW &&
+         raw >= (WET_VALUE - SENSOR_FAULT_MARGIN) &&
          raw <= (DRY_VALUE + SENSOR_FAULT_MARGIN);
 }
 
@@ -321,10 +344,10 @@ void readWaterLevel() {
 void buildStateJson(char* buf, size_t len, bool forWeb) {
   int n = snprintf(buf, len,
                    "{\"moisture\":%d,\"raw\":%d,\"pump\":%d,\"auto\":%d,\"fault\":%d,"
-                   "\"bursts\":%d,\"threshold\":%d,\"locked\":%d,\"uptime\":%lu",
+                   "\"bursts\":%d,\"threshold\":%d,\"runSecs\":%d,\"locked\":%d,\"uptime\":%lu",
                    moisturePercent, rawReading, pumpRunning ? 1 : 0, autoMode ? 1 : 0,
                    sensorValid ? 0 : 1, wateringsInARow, dryThresholdPercent,
-                   lockedOut ? 1 : 0, millis() / 1000UL);
+                   manualRunSecs, lockedOut ? 1 : 0, millis() / 1000UL);
 
   // Water fields exist only with a sensor; their absence tells the dashboards to hide the tank.
   if (WATER_LEVEL_ENABLED && n > 0 && (size_t)n < len) {
@@ -375,6 +398,7 @@ void stopPump() {
 
   if (pumpRunning) {
     pumpRunning = false;
+    pumpStoppedAt = millis();
     Serial.println("Pump OFF");
 
     if (pumpWasAutomatic) {
@@ -393,8 +417,10 @@ void stopPump() {
 }
 
 bool startPump(bool automaticWatering) {
-  if (pumpRunning || lockedOut || !sensorValid) return false;
+  if (pumpRunning || lockedOut) return false;
+  if (automaticWatering && !sensorValid) return false;  // manual watering works without the soil sensor
   if (WATER_LEVEL_ENABLED && tankLow) return false;  // never run the pump dry
+  if (millis() - pumpStoppedAt < PUMP_MIN_OFF_MS) return false;  // limit on/off switching
 
   pumpRunning = true;
   pumpWasAutomatic = automaticWatering;
@@ -411,7 +437,7 @@ void updatePumpSafety() {
   if (!pumpRunning) return;
 
   const unsigned long maxRunTime =
-      pumpWasAutomatic ? PUMP_ON_MS : MANUAL_MAX_RUN_MS;
+      pumpWasAutomatic ? PUMP_ON_MS : min(manualRunSecs * 1000UL, MANUAL_MAX_RUN_MS);
 
   if (millis() - pumpStartedAt >= maxRunTime) {
     stopPump();
@@ -419,6 +445,8 @@ void updatePumpSafety() {
 }
 
 void handleSensorAndAutomaticWatering() {
+  lastSensorRead = millis();
+
   if (WATER_LEVEL_ENABLED) readWaterLevel();
 
   rawReading = readSensorRaw();
@@ -443,8 +471,9 @@ void handleSensorAndAutomaticWatering() {
     Serial.println("%");
   } else {
     Serial.println(" | SENSOR FAULT: check sensor wiring/calibration.");
-    // Fail safe: stop watering if the sensor reading is invalid.
-    stopPump();
+    // Fail safe: stop automatic watering if the sensor reading is invalid.
+    // A manual run continues; it has its own time limit.
+    if (pumpRunning && pumpWasAutomatic) stopPump();
     return;
   }
 
@@ -537,9 +566,13 @@ const char* handlePumpCommand(const char* msg) {
     return "Switch to Manual mode first.";
   }
 
-  if (!sensorValid || lockedOut) {
-    Serial.println("Manual pump command rejected: sensor fault or safety lockout.");
-    return "Rejected: sensor fault or safety lockout.";
+  // The last reading can be up to 30 s old: read again before deciding.
+  // In manual mode this cannot start the pump.
+  if (!pumpRunning) handleSensorAndAutomaticWatering();
+
+  if (lockedOut) {
+    Serial.println("Manual pump command rejected: safety lockout.");
+    return "Rejected: safety lockout. Check the system and reset the ESP32.";
   }
 
   if (WATER_LEVEL_ENABLED && tankLow) {
@@ -547,8 +580,11 @@ const char* handlePumpCommand(const char* msg) {
     return "Rejected: water tank low. Refill it first.";
   }
 
+  if (pumpRunning) return "The pump is already running.";
+
   if (!startPump(false)) {
-    return "The pump is already running.";
+    Serial.println("Manual pump command rejected: the pump stopped less than 5 s ago.");
+    return "The pump just stopped. Wait 5 seconds.";
   }
   return nullptr;
 }
@@ -564,6 +600,20 @@ const char* handleThresholdCommand(const char* msg) {
   Serial.print("Dry threshold set to ");
   Serial.print(dryThresholdPercent);
   Serial.println("%");
+  return nullptr;
+}
+
+const char* handleDurationCommand(const char* msg) {
+  if (msg[0] < '0' || msg[0] > '9') {
+    Serial.print("Invalid duration command: ");
+    Serial.println(msg);
+    return "Duration must be a number from 1 to 10.";
+  }
+
+  manualRunSecs = constrain(atoi(msg), 1, 10);
+  Serial.print("Manual run duration set to ");
+  Serial.print(manualRunSecs);
+  Serial.println(" s");
   return nullptr;
 }
 
@@ -586,6 +636,11 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     handlePumpCommand(msg);
   } else if (strcmp(topicCopy, TOPIC_CMD_THRESHOLD) == 0) {
     handleThresholdCommand(msg);
+  } else if (strcmp(topicCopy, TOPIC_CMD_DURATION) == 0) {
+    handleDurationCommand(msg);
+  } else if (strcmp(topicCopy, TOPIC_CMD_REFRESH) == 0) {
+    // Ignore repeated requests within 1 s; the last reading is still fresh.
+    if (millis() - lastSensorRead >= 1000UL) handleSensorAndAutomaticWatering();
   }
 
   publishState();
@@ -793,6 +848,8 @@ void maintainConnections() {
     mqtt.subscribe(TOPIC_CMD_MODE, 1);
     mqtt.subscribe(TOPIC_CMD_PUMP, 1);
     mqtt.subscribe(TOPIC_CMD_THRESHOLD, 1);
+    mqtt.subscribe(TOPIC_CMD_DURATION, 1);
+    mqtt.subscribe(TOPIC_CMD_REFRESH, 1);
     publishState();
   } else {
     // -2 = network/TLS failure, 4 = bad username/password, 5 = not authorised
@@ -867,6 +924,8 @@ void setup() {
   mqtt.setSocketTimeout(5);         // seconds; limits how long a failed connect blocks
 
   // Sensor/control logic runs locally, even with no router and no internet.
+  // First reading now, so the device does not report a false sensor fault until the next one.
+  handleSensorAndAutomaticWatering();
 }
 
 void loop() {
@@ -879,8 +938,10 @@ void loop() {
   server.handleClient();
   updatePumpSafety();
 
-  if (millis() - lastSensorRead >= SENSOR_INTERVAL_MS) {
-    lastSensorRead = millis();
+  const unsigned long sensorInterval =
+      (pumpRunning || CALIBRATION_MODE) ? SENSOR_ACTIVE_MS : SENSOR_IDLE_MS;
+
+  if (millis() - lastSensorRead >= sensorInterval) {
     handleSensorAndAutomaticWatering();
     publishState();
   }
